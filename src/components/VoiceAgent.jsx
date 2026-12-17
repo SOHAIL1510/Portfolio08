@@ -161,14 +161,14 @@ class CallAudioHelper {
 
 // Voice Knowledge Base
 const KNOWLEDGE_BASE = {
-  intro: "Hello there! I am Sohail's AI Voice Assistant. I'm here to give you details about Sohail's portfolio, technical skills, projects, and contact info, or help you schedule a call with him. How can I help you today?",
-  skills: "Sohail specializes in both UI/UX design and full-stack development. His core skills include Figma, UI/UX Design, HTML, Tailwind CSS, React, Next.js, and MongoDB, alongside backend and DevOps technologies like Node.js, Express, TypeScript, Docker, CI/CD pipelines, REST APIs, and Framer Motion.",
-  projects: "Sohail has worked on several key projects: first, this AI Telecaller & Voice Agent built directly into the portfolio; second, SkillShare Hub, a peer-to-peer mentoring platform; third, a Dockerized application deployment showcasing DevOps and CI/CD pipelines; and fourth, a premium UI/UX learning mobile app. You can click on the Projects section to check them out directly!",
-  contact: "You can reach Sohail Khan by filling out the Contact form at the bottom of this website. Alternatively, you can drop an email or check his GitHub profile linked in the projects. I can also note down a message for you if you'd like to dictate one!",
-  about: "Sohail Khan is a UI/UX Designer and Full Stack Developer who creates user-centered, highly interactive, and scalable web applications. He bridges the gap between creative visual designs in Figma and robust backend architectures using Node, Express, and Docker, always focusing on performance and modern aesthetics.",
-  default: "I understand. I can help you with details about Sohail's skills, projects, background, or let you know how to contact him. What would you like to discuss next?",
-  thanks: "You're very welcome! Let me know if there's anything else about Sohail's portfolio you'd like to explore.",
-  bye: "Thank you for calling Sohail's AI Agent. Have an amazing day! Goodbye!"
+  intro: "Hi, this is Sohail Khan. Thanks for calling! You can ask me about my skills, my projects, my background, or how to get in touch. What would you like to know?",
+  skills: "I work across UI/UX design and full-stack development. For design I use Figma, and on the front end I build with HTML, Tailwind CSS, React and Next.js. On the back end and DevOps side, I work with Node.js, Express, TypeScript, MongoDB, Docker, CI/CD pipelines and REST APIs. And I use Framer Motion for animation.",
+  projects: "Here are a few things I've built. First, this AI voice agent you're talking to right now. Second, SkillShare Hub, a peer-learning platform that connects learners with mentors. Third, a Dockerized Node.js app with a full CI/CD pipeline. And fourth, a learning app I designed in Figma. You'll find all of them, with links, in the Projects section.",
+  contact: "The easiest way to reach me is the contact form at the bottom of this page. You can also see my code on GitHub, through the links in the Projects section.",
+  about: "I'm a UI/UX designer and full-stack developer. I enjoy taking an idea from a Figma design all the way to a fast, scalable web app, with a solid back end built on Node, Express and Docker. I care a lot about performance and clean, modern design.",
+  default: "Sorry, I didn't quite catch that. You can ask me about my skills, my projects, my background, or how to contact me.",
+  thanks: "You're welcome! Is there anything else you'd like to know?",
+  bye: "Thanks for calling, and have a great day. Bye!"
 };
 
 // Recorded voice clips: public/voice/<key>.mp3 (or .m4a / .wav), one per

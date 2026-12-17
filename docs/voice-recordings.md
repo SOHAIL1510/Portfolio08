@@ -8,38 +8,39 @@ Record each line exactly as written, so the text shown in the call window matche
 
 ### 1. `intro.mp3` — Greeting when the call connects
 
-> Hello there! I am Sohail's AI Voice Assistant. I'm here to give you details about Sohail's portfolio, technical skills, projects, and contact info, or help you schedule a call with him. How can I help you today?
+> Hi, this is Sohail Khan. Thanks for calling! You can ask me about my skills, my projects, my background, or how to get in touch. What would you like to know?
 
 ### 2. `skills.mp3` — Visitor asks about skills
 
-> Sohail specializes in both UI/UX design and full-stack development. His core skills include Figma, UI/UX Design, HTML, Tailwind CSS, React, Next.js, and MongoDB, alongside backend and DevOps technologies like Node.js, Express, TypeScript, Docker, CI/CD pipelines, REST APIs, and Framer Motion.
+> I work across UI/UX design and full-stack development. For design I use Figma, and on the front end I build with HTML, Tailwind CSS, React and Next.js. On the back end and DevOps side, I work with Node.js, Express, TypeScript, MongoDB, Docker, CI/CD pipelines and REST APIs. And I use Framer Motion for animation.
 
 ### 3. `projects.mp3` — Visitor asks about projects
 
-> Sohail has worked on several key projects: first, this AI Telecaller & Voice Agent built directly into the portfolio; second, SkillShare Hub, a peer-to-peer mentoring platform; third, a Dockerized application deployment showcasing DevOps and CI/CD pipelines; and fourth, a premium UI/UX learning mobile app. You can click on the Projects section to check them out directly!
+> Here are a few things I've built. First, this AI voice agent you're talking to right now. Second, SkillShare Hub, a peer-learning platform that connects learners with mentors. Third, a Dockerized Node.js app with a full CI/CD pipeline. And fourth, a learning app I designed in Figma. You'll find all of them, with links, in the Projects section.
 
 ### 4. `contact.mp3` — Visitor asks how to contact you
 
-> You can reach Sohail Khan by filling out the Contact form at the bottom of this website. Alternatively, you can drop an email or check his GitHub profile linked in the projects. I can also note down a message for you if you'd like to dictate one!
+> The easiest way to reach me is the contact form at the bottom of this page. You can also see my code on GitHub, through the links in the Projects section.
 
 ### 5. `about.mp3` — Visitor asks about you
 
-> Sohail Khan is a UI/UX Designer and Full Stack Developer who creates user-centered, highly interactive, and scalable web applications. He bridges the gap between creative visual designs in Figma and robust backend architectures using Node, Express, and Docker, always focusing on performance and modern aesthetics.
+> I'm a UI/UX designer and full-stack developer. I enjoy taking an idea from a Figma design all the way to a fast, scalable web app, with a solid back end built on Node, Express and Docker. I care a lot about performance and clean, modern design.
 
 ### 6. `default.mp3` — Agent did not understand the question
 
-> I understand. I can help you with details about Sohail's skills, projects, background, or let you know how to contact him. What would you like to discuss next?
+> Sorry, I didn't quite catch that. You can ask me about my skills, my projects, my background, or how to contact me.
 
 ### 7. `thanks.mp3` — Visitor says thanks
 
-> You're very welcome! Let me know if there's anything else about Sohail's portfolio you'd like to explore.
+> You're welcome! Is there anything else you'd like to know?
 
 ### 8. `bye.mp3` — Visitor says bye (the call then hangs up)
 
-> Thank you for calling Sohail's AI Agent. Have an amazing day! Goodbye!
+> Thanks for calling, and have a great day. Bye!
 
 ## Recording tips
 
+- The lines are written in first person, so record them as yourself, as if you were picking up a call.
 - Record somewhere quiet, about 15–20 cm from the phone or mic. Soft furnishings help; a bare room echoes.
 - Speak a little slower than normal, as if you were on a phone call, and smile while you talk.
 - Leave half a second of silence at the start and end, then trim anything longer.
