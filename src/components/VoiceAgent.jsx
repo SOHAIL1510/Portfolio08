@@ -171,6 +171,13 @@ const KNOWLEDGE_BASE = {
   bye: "Thank you for calling Sohail's AI Agent. Have an amazing day! Goodbye!"
 };
 
+// Recorded voice clips: public/voice/<key>.mp3 (or .m4a / .wav), one per
+// KNOWLEDGE_BASE entry. A line without a clip is spoken by the browser voice.
+const CLIP_EXTENSIONS = ["mp3", "m4a", "wav"];
+const clipKeyFor = (text) => Object.keys(KNOWLEDGE_BASE).find((k) => KNOWLEDGE_BASE[k] === text);
+// Tiny silent WAV, played on the call button tap to unlock audio on iOS/Safari
+const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+
 export default function VoiceAgent() {
   const [isOpen, setIsOpen] = useState(false);
   const [callState, setCallState] = useState("idle"); // idle, dialing, ringing, connected, ended
@@ -188,6 +195,8 @@ export default function VoiceAgent() {
   const timerIntervalRef = useRef(null);
   const waveAnimFrameRef = useRef(null);
   const currentUtteranceRef = useRef(null);
+  const clipAudioRef = useRef(null); // one reusable <audio>, unlocked on the call tap
+  const clipSrcRef = useRef({}); // key -> working URL, or null if no clip exists
   const voiceRef = useRef(null);
   // Incremented whenever speech is started or cancelled, so callbacks from
   // cancelled utterances are ignored.
@@ -354,6 +363,51 @@ export default function VoiceAgent() {
     if (window.speechSynthesis) {
       window.speechSynthesis.cancel();
     }
+    const audio = clipAudioRef.current;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+    }
+  };
+
+  // Play a recorded clip. Calls onMissing() if no clip file can be played.
+  const playClip = (key, token, onDone, onMissing) => {
+    const audio = clipAudioRef.current || (clipAudioRef.current = new Audio());
+    const known = clipSrcRef.current[key];
+    if (known === null) return onMissing();
+    const candidates = known ? [known] : CLIP_EXTENSIONS.map((ext) => `/voice/${key}.${ext}`);
+
+    const tryNext = (i) => {
+      if (speechTokenRef.current !== token) return; // interrupted
+      if (i >= candidates.length) {
+        clipSrcRef.current[key] = null;
+        onMissing();
+        return;
+      }
+      const src = candidates[i];
+      audio.onended = () => {
+        if (speechTokenRef.current === token) onDone();
+      };
+      audio.onerror = () => tryNext(i + 1); // file missing or unsupported format
+      audio.src = src;
+      const played = audio.play();
+      if (played && played.then) {
+        played.then(
+          () => {
+            clipSrcRef.current[key] = src;
+          },
+          (err) => {
+            // Autoplay blocked: fall back to the browser voice for this line only
+            if (err && err.name === "NotAllowedError" && speechTokenRef.current === token) {
+              audio.onerror = null;
+              onMissing();
+            }
+          }
+        );
+      }
+    };
+    tryNext(0);
   };
 
   const startListening = () => {
@@ -392,9 +446,27 @@ export default function VoiceAgent() {
       }
     }
 
-    if (typeof window === "undefined" || !window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+    const token = speechTokenRef.current;
+    const finish = () => {
+      if (speechTokenRef.current !== token) return; // cancelled or replaced
+      speechTokenRef.current += 1;
       updateSpeakingState("listening");
       startListening();
+    };
+
+    const key = clipKeyFor(text);
+    if (key) {
+      playClip(key, token, finish, () => speakWithBrowserVoice(text, token, finish));
+    } else {
+      speakWithBrowserVoice(text, token, finish);
+    }
+  };
+
+  // Fallback: speak with the most natural browser voice available
+  const speakWithBrowserVoice = (text, token, finish) => {
+    if (speechTokenRef.current !== token) return;
+    if (typeof window === "undefined" || !window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+      finish();
       return;
     }
 
@@ -402,14 +474,6 @@ export default function VoiceAgent() {
       const synth = window.speechSynthesis;
       const voice = voiceRef.current || pickBestVoice(synth.getVoices());
       if (voice) voiceRef.current = voice;
-
-      const token = speechTokenRef.current;
-      const finish = () => {
-        if (speechTokenRef.current !== token) return; // cancelled or replaced
-        speechTokenRef.current += 1;
-        updateSpeakingState("listening");
-        startListening();
-      };
 
       const chunks = splitIntoChunks(text);
       chunks.forEach((chunk, i) => {
@@ -439,8 +503,7 @@ export default function VoiceAgent() {
       });
     } catch (err) {
       console.warn("Synthesis failed", err);
-      updateSpeakingState("listening");
-      startListening();
+      finish();
     }
   };
 
@@ -549,6 +612,13 @@ export default function VoiceAgent() {
 
     // Initialize speech engines
     initializeSpeech();
+
+    // Unlock clip playback while we still have the user's tap (needed on iOS)
+    if (!clipAudioRef.current && typeof Audio !== "undefined") {
+      const audio = new Audio(SILENT_WAV);
+      clipAudioRef.current = audio;
+      audio.play().catch(() => {});
+    }
 
     // 1. Play DTMF dialing beeps
     audioHelperRef.current.playDialTone(() => {
