@@ -18,8 +18,18 @@
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { KNOWLEDGE_BASE } from "../src/data/voiceLines.js";
+
+// Node's fetch ignores HTTPS_PROXY unless NODE_USE_ENV_PROXY is set. Behind a
+// proxy (such as in Claude Code cloud sessions), re-run this script with it on.
+if ((process.env.HTTPS_PROXY || process.env.https_proxy) && !process.env.NODE_USE_ENV_PROXY) {
+  const { status } = spawnSync(process.execPath, process.argv.slice(1), {
+    stdio: "inherit",
+    env: { ...process.env, NODE_USE_ENV_PROXY: "1", NODE_NO_WARNINGS: "1" },
+  });
+  process.exit(status ?? 1);
+}
 
 const API = "https://generativelanguage.googleapis.com/v1beta";
 const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "voice");
