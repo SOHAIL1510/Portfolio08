@@ -8,6 +8,7 @@ class CallAudioHelper {
     this.audioCtx = null;
     this.ringInterval = null;
     this.dialTimeout = null;
+    this.connectTimeout = null;
   }
 
   init() {
@@ -91,12 +92,12 @@ class CallAudioHelper {
         ringCount++;
         if (ringCount >= 2) {
           clearInterval(this.ringInterval);
-          setTimeout(onComplete, 1800);
+          this.connectTimeout = setTimeout(onComplete, 1800);
         }
       } catch (e) {
         console.warn("Ringing tone error", e);
         clearInterval(this.ringInterval);
-        setTimeout(onComplete, 1800);
+        this.connectTimeout = setTimeout(onComplete, 1800);
       }
     };
 
@@ -153,6 +154,7 @@ class CallAudioHelper {
   stopAll() {
     if (this.ringInterval) clearInterval(this.ringInterval);
     if (this.dialTimeout) clearTimeout(this.dialTimeout);
+    if (this.connectTimeout) clearTimeout(this.connectTimeout);
   }
 }
 
@@ -186,11 +188,39 @@ export default function VoiceAgent() {
   const waveAnimFrameRef = useRef(null);
   const currentUtteranceRef = useRef(null);
 
+  // Latest call state for callbacks created in earlier renders (speech
+  // recognition handlers, utterance callbacks, timers). Reading state directly
+  // inside those callbacks would see stale values.
+  const liveRef = useRef({ callState, speakingState, isMuted, isSpeakerOn });
+  useEffect(() => {
+    liveRef.current = { callState, speakingState, isMuted, isSpeakerOn };
+  }, [callState, speakingState, isMuted, isSpeakerOn]);
+
+  // Timers tied to the current call, cancelled on hang-up
+  const pendingTimersRef = useRef(new Set());
+  const schedule = (fn, ms) => {
+    const id = setTimeout(() => {
+      pendingTimersRef.current.delete(id);
+      fn();
+    }, ms);
+    pendingTimersRef.current.add(id);
+  };
+  const clearPendingTimers = () => {
+    pendingTimersRef.current.forEach(clearTimeout);
+    pendingTimersRef.current.clear();
+  };
+
+  const updateCallState = (value) => {
+    liveRef.current.callState = value;
+    setCallState(value);
+  };
+  const updateSpeakingState = (value) => {
+    liveRef.current.speakingState = value;
+    setSpeakingState(value);
+  };
+
   // Event listener ref pattern to handle global triggers to start voice call
   const handleStartCallRef = useRef(null);
-  useEffect(() => {
-    handleStartCallRef.current = handleStartCall;
-  });
 
   useEffect(() => {
     const handleStartVoiceCall = () => {
@@ -300,6 +330,143 @@ export default function VoiceAgent() {
     };
   }, [callState, speakingState]);
 
+  const stopSpeaking = () => {
+    if (window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+  };
+
+  const startListening = () => {
+    const live = liveRef.current;
+    if (recognitionRef.current && live.callState === "connected" && !live.isMuted) {
+      try {
+        recognitionRef.current.start();
+      } catch (e) {
+        // Already listening
+        console.log("Listening already active");
+      }
+    }
+  };
+
+  // Speak text out loud using browser SpeechSynthesis
+  const speak = (text) => {
+    if (liveRef.current.callState !== "connected") return;
+
+    if (!liveRef.current.isSpeakerOn) {
+      setResponseText(text);
+      updateSpeakingState("listening");
+      startListening();
+      return;
+    }
+
+    stopSpeaking();
+    setResponseText(text);
+    updateSpeakingState("speaking");
+
+    // Pause speech recognition while speaking to avoid agent hearing itself
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch (e) {
+        console.log("Speech stop before speak failed", e);
+      }
+    }
+
+    if (typeof window === "undefined" || !window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+      updateSpeakingState("listening");
+      startListening();
+      return;
+    }
+
+    try {
+      const utterance = new SpeechSynthesisUtterance(text);
+      
+      // Find a good english voice if available
+      const voices = window.speechSynthesis.getVoices();
+      const englishVoice = voices.find(v => v.lang.startsWith("en") && v.name.includes("Google")) || 
+                           voices.find(v => v.lang.startsWith("en")) || 
+                           voices[0];
+      if (englishVoice) {
+        utterance.voice = englishVoice;
+      }
+
+      utterance.rate = 1.0;
+      utterance.pitch = 1.0;
+
+      utterance.onend = () => {
+        updateSpeakingState("listening");
+        startListening();
+      };
+
+      utterance.onerror = (e) => {
+        console.warn("Speech synthesis error:", e);
+        updateSpeakingState("listening");
+        startListening();
+      };
+
+      currentUtteranceRef.current = utterance;
+      window.speechSynthesis.speak(utterance);
+    } catch (err) {
+      console.warn("Synthesis failed", err);
+      updateSpeakingState("listening");
+      startListening();
+    }
+  };
+
+  // Hang Up Call Flow
+  const handleHangUp = () => {
+    // Stop sounds
+    audioHelperRef.current.stopAll();
+    clearPendingTimers();
+    audioHelperRef.current.playDisconnectBeep();
+
+    // Stop speaking
+    stopSpeaking();
+
+    // Stop speech recognition
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch (e) {
+        console.log("Recognition stop error", e);
+      }
+    }
+
+    updateCallState("ended");
+    schedule(() => {
+      setIsOpen(false);
+      updateCallState("idle");
+    }, 1200);
+  };
+
+  // Main intelligence processing user inputs
+  const processUserInput = (input) => {
+    updateSpeakingState("thinking");
+    const cleanInput = input.toLowerCase();
+
+    let response = KNOWLEDGE_BASE.default;
+
+    if (cleanInput.includes("skill") || cleanInput.includes("expertise") || cleanInput.includes("technolog")) {
+      response = KNOWLEDGE_BASE.skills;
+    } else if (cleanInput.includes("project") || cleanInput.includes("work") || cleanInput.includes("portfolio")) {
+      response = KNOWLEDGE_BASE.projects;
+    } else if (cleanInput.includes("contact") || cleanInput.includes("email") || cleanInput.includes("reach") || cleanInput.includes("hire") || cleanInput.includes("call")) {
+      response = KNOWLEDGE_BASE.contact;
+    } else if (cleanInput.includes("about") || cleanInput.includes("who is") || cleanInput.includes("tell me about yourself") || cleanInput.includes("sohail")) {
+      response = KNOWLEDGE_BASE.about;
+    } else if (cleanInput.includes("thank") || cleanInput.includes("awesome") || cleanInput.includes("great")) {
+      response = KNOWLEDGE_BASE.thanks;
+    } else if (cleanInput.includes("bye") || cleanInput.includes("quit") || cleanInput.includes("hang up")) {
+      response = KNOWLEDGE_BASE.bye;
+      schedule(handleHangUp, 3500);
+    }
+
+    // Simulate thinking delay
+    schedule(() => {
+      speak(response);
+    }, 600);
+  };
+
   // Speech Recognition Setup
   const initializeSpeech = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -325,7 +492,8 @@ export default function VoiceAgent() {
 
       rec.onend = () => {
         // Automatically restart listening if still connected and not speaking
-        if (callState === "connected" && speakingState === "listening" && !isMuted) {
+        const live = liveRef.current;
+        if (live.callState === "connected" && live.speakingState === "listening" && !live.isMuted) {
           try {
             rec.start();
           } catch (e) {
@@ -341,11 +509,12 @@ export default function VoiceAgent() {
   // Start Call Flow
   const handleStartCall = () => {
     audioHelperRef.current.stopAll();
+    clearPendingTimers();
     setIsOpen(true);
-    setCallState("dialing");
+    updateCallState("dialing");
     setTranscript("");
     setResponseText("");
-    setSpeakingState("listening");
+    updateSpeakingState("listening");
 
     // Initialize speech engines
     initializeSpeech();
@@ -353,11 +522,11 @@ export default function VoiceAgent() {
     // 1. Play DTMF dialing beeps
     audioHelperRef.current.playDialTone(() => {
       // 2. Switch to ringing state
-      setCallState("ringing");
+      updateCallState("ringing");
       audioHelperRef.current.startRinging(() => {
         // 3. Connect call
         audioHelperRef.current.playConnectedBeep();
-        setCallState("connected");
+        updateCallState("connected");
         setTimer(0);
         // Start listening & speak initial greeting
         speak(KNOWLEDGE_BASE.intro);
@@ -365,138 +534,9 @@ export default function VoiceAgent() {
     });
   };
 
-  // Hang Up Call Flow
-  const handleHangUp = () => {
-    // Stop sounds
-    audioHelperRef.current.stopAll();
-    audioHelperRef.current.playDisconnectBeep();
-
-    // Stop speaking
-    stopSpeaking();
-
-    // Stop speech recognition
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch (e) {
-        console.log("Recognition stop error", e);
-      }
-    }
-
-    setCallState("ended");
-    setTimeout(() => {
-      setIsOpen(false);
-      setCallState("idle");
-    }, 1200);
-  };
-
-  // Speak text out loud using browser SpeechSynthesis
-  const speak = (text) => {
-    if (!isSpeakerOn) {
-      setResponseText(text);
-      setSpeakingState("listening");
-      startListening();
-      return;
-    }
-
-    stopSpeaking();
-    setResponseText(text);
-    setSpeakingState("speaking");
-
-    // Pause speech recognition while speaking to avoid agent hearing itself
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch (e) {
-        console.log("Speech stop before speak failed", e);
-      }
-    }
-
-    if (typeof window === "undefined" || !window.speechSynthesis || !window.SpeechSynthesisUtterance) {
-      setSpeakingState("listening");
-      startListening();
-      return;
-    }
-
-    try {
-      const utterance = new SpeechSynthesisUtterance(text);
-      
-      // Find a good english voice if available
-      const voices = window.speechSynthesis.getVoices();
-      const englishVoice = voices.find(v => v.lang.startsWith("en") && v.name.includes("Google")) || 
-                           voices.find(v => v.lang.startsWith("en")) || 
-                           voices[0];
-      if (englishVoice) {
-        utterance.voice = englishVoice;
-      }
-
-      utterance.rate = 1.0;
-      utterance.pitch = 1.0;
-
-      utterance.onend = () => {
-        setSpeakingState("listening");
-        startListening();
-      };
-
-      utterance.onerror = (e) => {
-        console.warn("Speech synthesis error:", e);
-        setSpeakingState("listening");
-        startListening();
-      };
-
-      currentUtteranceRef.current = utterance;
-      window.speechSynthesis.speak(utterance);
-    } catch (err) {
-      console.warn("Synthesis failed", err);
-      setSpeakingState("listening");
-      startListening();
-    }
-  };
-
-  const stopSpeaking = () => {
-    if (window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-  };
-
-  const startListening = () => {
-    if (recognitionRef.current && callState === "connected" && !isMuted) {
-      try {
-        recognitionRef.current.start();
-      } catch (e) {
-        // Already listening
-        console.log("Listening already active");
-      }
-    }
-  };
-
-  // Main intelligence processing user inputs
-  const processUserInput = (input) => {
-    setSpeakingState("thinking");
-    const cleanInput = input.toLowerCase();
-
-    let response = KNOWLEDGE_BASE.default;
-
-    if (cleanInput.includes("skill") || cleanInput.includes("expertise") || cleanInput.includes("technolog")) {
-      response = KNOWLEDGE_BASE.skills;
-    } else if (cleanInput.includes("project") || cleanInput.includes("work") || cleanInput.includes("portfolio")) {
-      response = KNOWLEDGE_BASE.projects;
-    } else if (cleanInput.includes("contact") || cleanInput.includes("email") || cleanInput.includes("reach") || cleanInput.includes("hire") || cleanInput.includes("call")) {
-      response = KNOWLEDGE_BASE.contact;
-    } else if (cleanInput.includes("about") || cleanInput.includes("who is") || cleanInput.includes("tell me about yourself") || cleanInput.includes("sohail")) {
-      response = KNOWLEDGE_BASE.about;
-    } else if (cleanInput.includes("thank") || cleanInput.includes("awesome") || cleanInput.includes("great")) {
-      response = KNOWLEDGE_BASE.thanks;
-    } else if (cleanInput.includes("bye") || cleanInput.includes("quit") || cleanInput.includes("hang up")) {
-      response = KNOWLEDGE_BASE.bye;
-      setTimeout(handleHangUp, 3500);
-    }
-
-    // Simulate thinking delay
-    setTimeout(() => {
-      speak(response);
-    }, 600);
-  };
+  useEffect(() => {
+    handleStartCallRef.current = handleStartCall;
+  });
 
   const handleSendText = (e) => {
     e.preventDefault();
@@ -535,8 +575,19 @@ export default function VoiceAgent() {
 
   // Clean up synthesis on unmount
   useEffect(() => {
+    const audioHelper = audioHelperRef.current;
+    const pendingTimers = pendingTimersRef.current;
     return () => {
       stopSpeaking();
+      audioHelper.stopAll();
+      pendingTimers.forEach(clearTimeout);
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // not running
+        }
+      }
     };
   }, []);
 

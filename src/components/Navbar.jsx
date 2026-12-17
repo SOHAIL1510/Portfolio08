@@ -16,7 +16,9 @@ export default function Navbar() {
           }
         });
       },
-      { threshold: 0.6 }
+      // A section is active while it crosses the middle of the viewport, so
+      // sections taller than the screen (common on mobile) still get highlighted.
+      { rootMargin: "-50% 0px -50% 0px", threshold: 0 }
     );
 
     sections.forEach((section) => observer.observe(section));
