@@ -1,6 +1,7 @@
 /* eslint-disable no-unused-vars */
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { pickBestVoice, splitIntoChunks } from "../utils/voice";
 
 // Helper to generate calling sound effects using Web Audio API (no external file dependencies)
 class CallAudioHelper {
@@ -187,6 +188,10 @@ export default function VoiceAgent() {
   const timerIntervalRef = useRef(null);
   const waveAnimFrameRef = useRef(null);
   const currentUtteranceRef = useRef(null);
+  const voiceRef = useRef(null);
+  // Incremented whenever speech is started or cancelled, so callbacks from
+  // cancelled utterances are ignored.
+  const speechTokenRef = useRef(0);
 
   // Latest call state for callbacks created in earlier renders (speech
   // recognition handlers, utterance callbacks, timers). Reading state directly
@@ -330,7 +335,22 @@ export default function VoiceAgent() {
     };
   }, [callState, speakingState]);
 
+  // Voices load asynchronously (Chrome returns an empty list at first), so
+  // pick the best one once they arrive and again if the list changes.
+  useEffect(() => {
+    const synth = typeof window !== "undefined" ? window.speechSynthesis : null;
+    if (!synth) return;
+    const loadVoices = () => {
+      const best = pickBestVoice(synth.getVoices());
+      if (best) voiceRef.current = best;
+    };
+    loadVoices();
+    synth.addEventListener?.("voiceschanged", loadVoices);
+    return () => synth.removeEventListener?.("voiceschanged", loadVoices);
+  }, []);
+
   const stopSpeaking = () => {
+    speechTokenRef.current += 1;
     if (window.speechSynthesis) {
       window.speechSynthesis.cancel();
     }
@@ -379,33 +399,44 @@ export default function VoiceAgent() {
     }
 
     try {
-      const utterance = new SpeechSynthesisUtterance(text);
-      
-      // Find a good english voice if available
-      const voices = window.speechSynthesis.getVoices();
-      const englishVoice = voices.find(v => v.lang.startsWith("en") && v.name.includes("Google")) || 
-                           voices.find(v => v.lang.startsWith("en")) || 
-                           voices[0];
-      if (englishVoice) {
-        utterance.voice = englishVoice;
-      }
+      const synth = window.speechSynthesis;
+      const voice = voiceRef.current || pickBestVoice(synth.getVoices());
+      if (voice) voiceRef.current = voice;
 
-      utterance.rate = 1.0;
-      utterance.pitch = 1.0;
-
-      utterance.onend = () => {
+      const token = speechTokenRef.current;
+      const finish = () => {
+        if (speechTokenRef.current !== token) return; // cancelled or replaced
+        speechTokenRef.current += 1;
         updateSpeakingState("listening");
         startListening();
       };
 
-      utterance.onerror = (e) => {
-        console.warn("Speech synthesis error:", e);
-        updateSpeakingState("listening");
-        startListening();
-      };
+      const chunks = splitIntoChunks(text);
+      chunks.forEach((chunk, i) => {
+        const utterance = new SpeechSynthesisUtterance(chunk);
+        if (voice) {
+          utterance.voice = voice;
+          utterance.lang = voice.lang;
+        } else {
+          utterance.lang = "en-US";
+        }
+        // A touch slower than default sounds more conversational
+        utterance.rate = 0.95;
+        utterance.pitch = 1.0;
 
-      currentUtteranceRef.current = utterance;
-      window.speechSynthesis.speak(utterance);
+        if (i === chunks.length - 1) {
+          utterance.onend = finish;
+        }
+        utterance.onerror = (e) => {
+          if (speechTokenRef.current !== token) return;
+          console.warn("Speech synthesis error:", e.error || e);
+          synth.cancel();
+          finish();
+        };
+
+        currentUtteranceRef.current = utterance;
+        synth.speak(utterance);
+      });
     } catch (err) {
       console.warn("Synthesis failed", err);
       updateSpeakingState("listening");
