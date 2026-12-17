@@ -48,7 +48,8 @@ export function pickBestVoice(voices) {
 // Speak sentence by sentence: shorter utterances sound more natural (pauses
 // between sentences) and avoid Chrome's online voices cutting out after ~15s.
 export function splitIntoChunks(text, maxLen = 180) {
-  const sentences = text.match(/[^.!?;]+[.!?;]*\s*/g) || [text];
+  // Only split where punctuation is followed by a space, so "Next.js" stays whole
+  const sentences = text.split(/(?<=[.!?;])\s+/);
   const chunks = [];
   for (const raw of sentences) {
     const sentence = raw.trim();
