@@ -4,13 +4,13 @@ The voice agent plays your recordings from `public/voice/`. Any line without a r
 
 ## Generating the clips (Indian English male voice)
 
-Instead of recording them yourself, you can generate all 8 clips with Google Cloud Text-to-Speech:
+Instead of recording them yourself, you can generate all 8 clips with Gemini text-to-speech. It's free and needs no billing:
 
-1. In Google Cloud Console, enable the **Cloud Text-to-Speech API**, then create an API key under **APIs & Services → Credentials**.
-2. Run `GOOGLE_TTS_API_KEY=your-key npm run voice:generate`. It picks the most natural Indian English male voice your project can use and writes `public/voice/*.mp3`.
-3. Commit the clips to `main`. Vercel redeploys automatically.
+1. Go to [Google AI Studio](https://aistudio.google.com), sign in, and click **Get API key → Create API key**.
+2. Run `GEMINI_API_KEY=your-key npm run voice:generate`. It writes `public/voice/*.mp3` (or `.wav` if ffmpeg isn't installed).
+3. Listen to the clips, then commit them to `main`. Vercel redeploys automatically.
 
-To redo one line after changing it: `GOOGLE_TTS_API_KEY=your-key npm run voice:generate -- intro`. To try another voice: add `TTS_VOICE=en-IN-Neural2-C`. `npm run voice:generate -- --list` shows all Indian English voices.
+To redo one line after changing it: `GEMINI_API_KEY=your-key npm run voice:generate -- intro`. To try another male voice, add `TTS_VOICE=Orus` (others: Puck, Fenrir, Iapetus, Algieba, Achird, Umbriel). To change how it speaks, set `TTS_STYLE`. The free tier is rate limited; the script waits and retries automatically.
 
 ## The 8 lines
 

@@ -1,51 +1,59 @@
-// Generates the AI voice agent's clips (public/voice/<key>.mp3) with Google
-// Cloud Text-to-Speech, in an Indian English male voice.
+// Generates the AI voice agent's clips (public/voice/<key>.mp3) with Gemini
+// text-to-speech, in an Indian English male voice. Needs a free API key from
+// Google AI Studio (aistudio.google.com -> Get API key); no billing needed.
 //
 // Usage:
-//   GOOGLE_TTS_API_KEY=your-key npm run voice:generate            # all lines
-//   GOOGLE_TTS_API_KEY=your-key npm run voice:generate -- intro   # some lines
-//   GOOGLE_TTS_API_KEY=your-key npm run voice:generate -- --list  # list en-IN voices
+//   GEMINI_API_KEY=your-key npm run voice:generate            # all lines
+//   GEMINI_API_KEY=your-key npm run voice:generate -- intro   # some lines
 //
 // Options (environment variables):
-//   TTS_VOICE  Voice name to use instead of the defaults below.
-//   TTS_RATE   Speaking rate, 0.25-4.0 (default 0.95).
+//   TTS_VOICE  Gemini voice name (default Charon). Other male voices: Orus,
+//              Puck, Fenrir, Iapetus, Algieba, Achird, Umbriel.
+//   TTS_STYLE  How to speak (default below).
+//   TTS_MODEL  Model to use (default: the newest Flash TTS model available).
 //
-// The API key needs the "Cloud Text-to-Speech API" enabled in its project.
+// Gemini returns raw audio. With ffmpeg installed the clips are saved as MP3;
+// without it they are saved as WAV, which the site also plays.
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { KNOWLEDGE_BASE } from "../src/data/voiceLines.js";
 
-const API = "https://texttospeech.googleapis.com/v1";
+const API = "https://generativelanguage.googleapis.com/v1beta";
 const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "voice");
 
-// Indian English male voices, most natural first. The first one this API key's
-// project can use is picked.
-const DEFAULT_VOICES = [
-  "en-IN-Chirp3-HD-Charon",
-  "en-IN-Chirp3-HD-Orus",
-  "en-IN-Neural2-B",
-  "en-IN-Neural2-C",
-  "en-IN-Wavenet-B",
-  "en-IN-Wavenet-C",
-];
-
-const apiKey = process.env.GOOGLE_TTS_API_KEY;
-const rate = Number(process.env.TTS_RATE || 0.95);
-const voices = process.env.TTS_VOICE ? [process.env.TTS_VOICE] : DEFAULT_VOICES;
+const VOICE = process.env.TTS_VOICE || "Charon";
+const STYLE =
+  process.env.TTS_STYLE ||
+  "Read this aloud as a friendly young Indian software developer answering a phone call, " +
+    "in a natural Indian English accent, warm and conversational, at a relaxed pace";
 
 // In Claude Code cloud sessions the key is added by the network proxy, so the
-// script also runs without GOOGLE_TTS_API_KEY there.
-const headers = { "Content-Type": "application/json", "X-Goog-Api-Key": apiKey || "proxy-injected" };
+// script also runs without GEMINI_API_KEY there.
+const headers = {
+  "Content-Type": "application/json",
+  "x-goog-api-key": process.env.GEMINI_API_KEY || "proxy-injected",
+};
 
-async function call(path, body) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function call(path, body, attempt = 1) {
   const res = await fetch(`${API}/${path}`, {
     method: body ? "POST" : "GET",
     headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 429 && attempt <= 6) {
+    // Free tier rate limit: wait as long as the API asks, then retry
+    const retry = data.error?.details?.find((d) => d.retryDelay)?.retryDelay;
+    const waitS = Math.min(Math.ceil(parseFloat(retry) || 30) + 2, 120);
+    console.log(`  rate limited, waiting ${waitS}s...`);
+    await sleep(waitS * 1000);
+    return call(path, body, attempt + 1);
+  }
   if (!res.ok) {
     const err = new Error(data.error?.message || `HTTP ${res.status}`);
     err.status = res.status;
@@ -54,65 +62,105 @@ async function call(path, body) {
   return data;
 }
 
-async function listVoices() {
-  const { voices: all = [] } = await call("voices?languageCode=en-IN");
-  for (const v of all) console.log(`${v.name.padEnd(28)} ${v.ssmlGender}`);
-}
-
-async function synthesize(text, voiceName) {
-  const audioConfig = { audioEncoding: "MP3", speakingRate: rate };
-  const { audioContent } = await call("text:synthesize", {
-    input: { text },
-    voice: { languageCode: "en-IN", name: voiceName },
-    audioConfig,
-  });
-  return Buffer.from(audioContent, "base64");
-}
-
-// Find the first default voice that works, using the shortest line as a probe.
-async function pickVoice() {
-  const probe = KNOWLEDGE_BASE.bye;
-  for (const name of voices) {
-    try {
-      await synthesize(probe, name);
-      return name;
-    } catch (err) {
-      const voiceProblem = /voice|does not exist|not supported/i.test(err.message);
-      if ((err.status === 400 || err.status === 404) && voiceProblem) {
-        console.warn(`  ${name} not available: ${err.message}`);
-        continue;
+// Prefer Flash TTS models (they have a free tier), newest first
+async function pickModel() {
+  if (process.env.TTS_MODEL) return process.env.TTS_MODEL;
+  const names = [];
+  let pageToken = "";
+  do {
+    const data = await call(`models?pageSize=200${pageToken ? `&pageToken=${pageToken}` : ""}`);
+    for (const m of data.models || []) {
+      if (/tts/i.test(m.name) && (m.supportedGenerationMethods || []).includes("generateContent")) {
+        names.push(m.name.replace(/^models\//, ""));
       }
-      throw err;
     }
+    pageToken = data.nextPageToken || "";
+  } while (pageToken);
+  if (!names.length) throw new Error("This API key has no text-to-speech models available.");
+  const version = (n) => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
+  names.sort(
+    (a, b) =>
+      Number(/pro/i.test(a)) - Number(/pro/i.test(b)) || // flash before pro
+      version(b) - version(a) || // newer first
+      Number(/preview/i.test(a)) - Number(/preview/i.test(b)) // stable before preview
+  );
+  return names[0];
+}
+
+async function synthesize(model, text) {
+  const data = await call(`models/${model}:generateContent`, {
+    contents: [{ parts: [{ text: `${STYLE}:\n\n${text}` }] }],
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE } } },
+    },
+  });
+  const part = data.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
+  if (!part) throw new Error("The API returned no audio.");
+  const rate = Number((part.inlineData.mimeType.match(/rate=(\d+)/) || [])[1] || 24000);
+  return { pcm: Buffer.from(part.inlineData.data, "base64"), rate };
+}
+
+// 16-bit mono PCM -> WAV file bytes
+function toWav(pcm, rate) {
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0);
+  h.writeUInt32LE(36 + pcm.length, 4);
+  h.write("WAVEfmt ", 8);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20); // PCM
+  h.writeUInt16LE(1, 22); // mono
+  h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * 2, 28);
+  h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write("data", 36);
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+function hasFfmpeg() {
+  try {
+    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
   }
-  throw new Error("None of the voices are available. Run with --list to see which ones are.");
 }
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.includes("--list")) return listVoices();
-
   const keys = args.length ? args : Object.keys(KNOWLEDGE_BASE);
   const unknown = keys.filter((k) => !(k in KNOWLEDGE_BASE));
-  if (unknown.length) throw new Error(`Unknown line(s): ${unknown.join(", ")}. Known: ${Object.keys(KNOWLEDGE_BASE).join(", ")}`);
+  if (unknown.length) {
+    throw new Error(`Unknown line(s): ${unknown.join(", ")}. Known: ${Object.keys(KNOWLEDGE_BASE).join(", ")}`);
+  }
 
-  const voice = await pickVoice();
-  console.log(`Voice: ${voice}, rate ${rate}`);
+  const model = await pickModel();
+  const mp3 = hasFfmpeg();
+  console.log(`Model: ${model}, voice: ${VOICE}, format: ${mp3 ? "mp3" : "wav (install ffmpeg for mp3)"}`);
   await mkdir(OUT_DIR, { recursive: true });
 
   for (const key of keys) {
-    const audio = await synthesize(KNOWLEDGE_BASE[key], voice);
-    const file = join(OUT_DIR, `${key}.mp3`);
-    await writeFile(file, audio);
-    console.log(`  ${key}.mp3  ${(audio.length / 1024).toFixed(0)} KB`);
+    const { pcm, rate } = await synthesize(model, KNOWLEDGE_BASE[key]);
+    const wavFile = join(OUT_DIR, `${key}.wav`);
+    await writeFile(wavFile, toWav(pcm, rate));
+    let file = wavFile;
+    if (mp3) {
+      file = join(OUT_DIR, `${key}.mp3`);
+      execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", wavFile, "-codec:a", "libmp3lame", "-b:a", "64k", file]);
+      await rm(wavFile);
+    }
+    const secs = pcm.length / 2 / rate;
+    console.log(`  ${key}.${mp3 ? "mp3" : "wav"}  ${secs.toFixed(1)}s`);
   }
-  console.log(`Done. Clips are in public/voice/. Commit them to publish.`);
+  console.log("Done. Clips are in public/voice/. Commit them to publish.");
 }
 
 main().catch((err) => {
   console.error(`Error: ${err.message}`);
   if (err.status === 401 || err.status === 403 || /api key/i.test(err.message)) {
-    console.error("Check the API key, and that the Cloud Text-to-Speech API is enabled for its project.");
+    console.error("Check the API key from Google AI Studio (aistudio.google.com -> Get API key).");
   }
   process.exit(1);
 });
