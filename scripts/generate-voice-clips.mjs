@@ -37,8 +37,8 @@ const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "v
 const VOICE = process.env.TTS_VOICE || "Charon";
 const STYLE =
   process.env.TTS_STYLE ||
-  "Read this aloud as a friendly young Indian software developer answering a phone call, " +
-    "in a natural Indian English accent, warm and conversational, at a relaxed pace";
+  "A friendly young Indian software developer answering a phone call. " +
+    "Natural Indian English accent, warm and conversational, at a relaxed pace.";
 
 // In Claude Code cloud sessions the key is added by the network proxy, so the
 // script also runs without GEMINI_API_KEY there.
@@ -97,9 +97,17 @@ async function pickModel() {
   return names[0];
 }
 
+// Directions and words to speak go in separate sections, so the model does
+// not read the directions aloud.
+const prompt = (text) =>
+  `### DIRECTOR'S NOTES\n${STYLE}\nSpeak only the transcript below. Do not read these notes aloud.\n\n### TRANSCRIPT\n${text}`;
+
+// Natural speech is about 2.5 words a second; much longer means extra speech.
+const maxSeconds = (text) => text.split(/\s+/).length / 1.8 + 2.5;
+
 async function synthesize(model, text) {
   const data = await call(`models/${model}:generateContent`, {
-    contents: [{ parts: [{ text: `${STYLE}:\n\n${text}` }] }],
+    contents: [{ parts: [{ text: prompt(text) }] }],
     generationConfig: {
       responseModalities: ["AUDIO"],
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE } } },
@@ -151,8 +159,17 @@ async function main() {
   console.log(`Model: ${model}, voice: ${VOICE}, format: ${mp3 ? "mp3" : "wav (install ffmpeg for mp3)"}`);
   await mkdir(OUT_DIR, { recursive: true });
 
+  const tooLong = [];
   for (const key of keys) {
-    const { pcm, rate } = await synthesize(model, KNOWLEDGE_BASE[key]);
+    const text = KNOWLEDGE_BASE[key];
+    let pcm, rate, secs;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      ({ pcm, rate } = await synthesize(model, text));
+      secs = pcm.length / 2 / rate;
+      if (secs <= maxSeconds(text)) break;
+      console.log(`  ${key}: ${secs.toFixed(1)}s is too long for its text (extra speech?), retrying...`);
+    }
+    if (secs > maxSeconds(text)) tooLong.push(key);
     const wavFile = join(OUT_DIR, `${key}.wav`);
     await writeFile(wavFile, toWav(pcm, rate));
     let file = wavFile;
@@ -161,8 +178,10 @@ async function main() {
       execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", wavFile, "-codec:a", "libmp3lame", "-b:a", "64k", file]);
       await rm(wavFile);
     }
-    const secs = pcm.length / 2 / rate;
     console.log(`  ${key}.${mp3 ? "mp3" : "wav"}  ${secs.toFixed(1)}s`);
+  }
+  if (tooLong.length) {
+    console.log(`Warning: still too long, listen before publishing: ${tooLong.join(", ")}`);
   }
   console.log("Done. Clips are in public/voice/. Commit them to publish.");
 }
