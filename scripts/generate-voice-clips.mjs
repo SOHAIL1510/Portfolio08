@@ -5,6 +5,11 @@
 // Usage:
 //   GEMINI_API_KEY=your-key npm run voice:generate            # all lines
 //   GEMINI_API_KEY=your-key npm run voice:generate -- intro   # some lines
+//   GEMINI_API_KEY=your-key npm run voice:generate -- --check # check existing clips
+//
+// Every new clip is transcribed with a Gemini text model and regenerated if it
+// doesn't say exactly its line (the voice model sometimes reads its directions
+// aloud, repeats the line or improvises).
 //
 // Options (environment variables):
 //   TTS_VOICE  Gemini voice name (default Charon). Other male voices: Orus,
@@ -15,7 +20,7 @@
 // Gemini returns raw audio. With ffmpeg installed the clips are saved as MP3;
 // without it they are saved as WAV, which the site also plays.
 
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -37,8 +42,7 @@ const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "v
 const VOICE = process.env.TTS_VOICE || "Charon";
 const STYLE =
   process.env.TTS_STYLE ||
-  "A friendly young Indian software developer answering a phone call. " +
-    "Natural Indian English accent, warm and conversational, at a relaxed pace.";
+  "Young Indian man, natural Indian English accent. Warm, friendly and conversational, at a relaxed pace.";
 
 // In Claude Code cloud sessions the key is added by the network proxy, so the
 // script also runs without GEMINI_API_KEY there.
@@ -102,8 +106,77 @@ async function pickModel() {
 const prompt = (text) =>
   `### DIRECTOR'S NOTES\n${STYLE}\nSpeak only the transcript below. Do not read these notes aloud.\n\n### TRANSCRIPT\n${text}`;
 
+// ---- Checking a clip says exactly its line ----------------------------------
+const TRANSCRIBE_MODELS = ["gemini-3.5-flash", "gemini-flash-latest", "gemini-3.8-flash"];
+const words = (t) =>
+  t
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+function wordDistance(a, b) {
+  const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = up;
+    }
+  }
+  return prev[b.length];
+}
+
+// Allow small transcription differences ("Sohil", "UI UX", "Next JS")
+function matchesLine(transcript, line) {
+  const expected = words(line);
+  const heard = words(transcript);
+  return wordDistance(heard, expected) <= Math.max(2, Math.round(expected.length * 0.15));
+}
+
+async function transcribe(audio, mimeType) {
+  let lastErr;
+  for (const model of TRANSCRIBE_MODELS) {
+    try {
+      const data = await call(`models/${model}:generateContent`, {
+        contents: [
+          {
+            parts: [
+              { inline_data: { mime_type: mimeType, data: audio.toString("base64") } },
+              { text: "Transcribe this audio exactly, word for word, including any repeated or extra words. Output only the transcript." },
+            ],
+          },
+        ],
+      });
+      const text = data.candidates?.[0]?.content?.parts?.filter((p) => !p.thought && p.text).map((p) => p.text).join(" ");
+      if (text) return text.trim().replace(/^thought\s+/i, "");
+    } catch (err) {
+      lastErr = err; // busy or no quota: try the next model
+    }
+  }
+  throw new Error(`Could not transcribe the clip to check it: ${lastErr?.message || "no transcript"}`);
+}
+
 // Natural speech is about 2.5 words a second; much longer means extra speech.
 const maxSeconds = (text) => text.split(/\s+/).length / 1.8 + 2.5;
+
+// Long lines are more likely to have the notes read aloud, so they are
+// generated a few sentences at a time and joined with a short pause.
+const MAX_WORDS_PER_PART = 40;
+function splitIntoParts(text) {
+  const parts = [];
+  for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+    const last = parts[parts.length - 1];
+    if (last && (last + " " + sentence).split(/\s+/).length <= MAX_WORDS_PER_PART) {
+      parts[parts.length - 1] = last + " " + sentence;
+    } else {
+      parts.push(sentence);
+    }
+  }
+  return parts;
+}
 
 async function synthesize(model, text) {
   const data = await call(`models/${model}:generateContent`, {
@@ -146,8 +219,50 @@ function hasFfmpeg() {
   }
 }
 
+async function checkExisting(only) {
+  const keys = only.length ? only : Object.keys(KNOWLEDGE_BASE);
+  let bad = 0;
+  for (const key of keys) {
+    let audio, mime;
+    for (const [ext, type] of [["mp3", "audio/mp3"], ["wav", "audio/wav"]]) {
+      try {
+        audio = await readFile(join(OUT_DIR, `${key}.${ext}`));
+        mime = type;
+        break;
+      } catch {
+        // try next format
+      }
+    }
+    if (!audio) {
+      console.log(`  ${key}: no clip (browser voice is used)`);
+      continue;
+    }
+    const line = KNOWLEDGE_BASE[key];
+    let secs = null;
+    try {
+      const file = join(OUT_DIR, `${key}.${mime === "audio/mp3" ? "mp3" : "wav"}`);
+      secs = parseFloat(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString());
+    } catch {
+      // no ffprobe: skip the length check
+    }
+    // Long lines are made of parts, each allowed its own margin
+    const limit = splitIntoParts(line).reduce((sum, part) => sum + maxSeconds(part) + 0.35, 0);
+    if (secs !== null && secs > limit) {
+      bad++;
+      console.log(`  ${key}: WRONG, ${secs.toFixed(1)}s is too long for its line (max ${limit.toFixed(1)}s)`);
+      continue;
+    }
+    const heard = await transcribe(audio, mime);
+    const ok = matchesLine(heard, line);
+    if (!ok) bad++;
+    console.log(`  ${key}: ${ok ? "OK" : `WRONG, says "${heard}"`}`);
+  }
+  if (bad) process.exitCode = 1;
+}
+
 async function main() {
   const args = process.argv.slice(2);
+  if (args[0] === "--check") return checkExisting(args.slice(1));
   const keys = args.length ? args : Object.keys(KNOWLEDGE_BASE);
   const unknown = keys.filter((k) => !(k in KNOWLEDGE_BASE));
   if (unknown.length) {
@@ -159,17 +274,36 @@ async function main() {
   console.log(`Model: ${model}, voice: ${VOICE}, format: ${mp3 ? "mp3" : "wav (install ffmpeg for mp3)"}`);
   await mkdir(OUT_DIR, { recursive: true });
 
-  const tooLong = [];
+  const failed = [];
   for (const key of keys) {
-    const text = KNOWLEDGE_BASE[key];
-    let pcm, rate, secs;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      ({ pcm, rate } = await synthesize(model, text));
-      secs = pcm.length / 2 / rate;
-      if (secs <= maxSeconds(text)) break;
-      console.log(`  ${key}: ${secs.toFixed(1)}s is too long for its text (extra speech?), retrying...`);
+    const pieces = [];
+    let rate = 24000;
+    for (const text of splitIntoParts(KNOWLEDGE_BASE[key])) {
+      let part, ok = false;
+      for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+        ({ pcm: part, rate } = await synthesize(model, text));
+        const secs = part.length / 2 / rate;
+        if (secs > maxSeconds(text)) {
+          console.log(`  ${key}: ${secs.toFixed(1)}s is too long for its text, retrying...`);
+          continue;
+        }
+        const heard = await transcribe(toWav(part, rate), "audio/wav");
+        ok = matchesLine(heard, text);
+        if (!ok) console.log(`  ${key}: said "${heard.slice(0, 80)}...", retrying...`);
+      }
+      if (!ok) {
+        failed.push(key);
+        break;
+      }
+      if (pieces.length) pieces.push(Buffer.alloc(Math.round(rate * 0.35) * 2)); // pause between parts
+      pieces.push(part);
     }
-    if (secs > maxSeconds(text)) tooLong.push(key);
+    if (failed.includes(key)) {
+      console.log(`  ${key}: skipped, it did not say its line after 3 tries`);
+      continue;
+    }
+    const pcm = Buffer.concat(pieces);
+    const secs = pcm.length / 2 / rate;
     const wavFile = join(OUT_DIR, `${key}.wav`);
     await writeFile(wavFile, toWav(pcm, rate));
     let file = wavFile;
@@ -180,8 +314,8 @@ async function main() {
     }
     console.log(`  ${key}.${mp3 ? "mp3" : "wav"}  ${secs.toFixed(1)}s`);
   }
-  if (tooLong.length) {
-    console.log(`Warning: still too long, listen before publishing: ${tooLong.join(", ")}`);
+  if (failed.length) {
+    console.log(`Not generated: ${failed.join(", ")}. Run again for these lines later.`);
   }
   console.log("Done. Clips are in public/voice/. Commit them to publish.");
 }
