@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { pickBestVoice, splitIntoChunks } from "../utils/voice";
+import { KNOWLEDGE_BASE } from "../data/voiceLines";
 
 // Helper to generate calling sound effects using Web Audio API (no external file dependencies)
 class CallAudioHelper {
@@ -159,17 +160,7 @@ class CallAudioHelper {
   }
 }
 
-// Voice Knowledge Base
-const KNOWLEDGE_BASE = {
-  intro: "Hello there! I am Sohail's AI Voice Assistant. I'm here to give you details about Sohail's portfolio, technical skills, projects, and contact info, or help you schedule a call with him. How can I help you today?",
-  skills: "Sohail specializes in both UI/UX design and full-stack development. His core skills include Figma, UI/UX Design, HTML, Tailwind CSS, React, Next.js, and MongoDB, alongside backend and DevOps technologies like Node.js, Express, TypeScript, Docker, CI/CD pipelines, REST APIs, and Framer Motion.",
-  projects: "Sohail has worked on several key projects: first, this AI Telecaller & Voice Agent built directly into the portfolio; second, SkillShare Hub, a peer-to-peer mentoring platform; third, a Dockerized application deployment showcasing DevOps and CI/CD pipelines; and fourth, a premium UI/UX learning mobile app. You can click on the Projects section to check them out directly!",
-  contact: "You can reach Sohail Khan by filling out the Contact form at the bottom of this website. Alternatively, you can drop an email or check his GitHub profile linked in the projects. I can also note down a message for you if you'd like to dictate one!",
-  about: "Sohail Khan is a UI/UX Designer and Full Stack Developer who creates user-centered, highly interactive, and scalable web applications. He bridges the gap between creative visual designs in Figma and robust backend architectures using Node, Express, and Docker, always focusing on performance and modern aesthetics.",
-  default: "I understand. I can help you with details about Sohail's skills, projects, background, or let you know how to contact him. What would you like to discuss next?",
-  thanks: "You're very welcome! Let me know if there's anything else about Sohail's portfolio you'd like to explore.",
-  bye: "Thank you for calling Sohail's AI Agent. Have an amazing day! Goodbye!"
-};
+
 
 // Recorded voice clips: public/voice/<key>.mp3 (or .m4a / .wav), one per
 // KNOWLEDGE_BASE entry. A line without a clip is spoken by the browser voice.
